@@ -47,6 +47,7 @@ code { overflow-wrap:anywhere; }
 
 /* admin */
 .admin-nav { background:var(--ink); }
+.admin-nav > .container { max-width:none; }
 .admin-nav .navbar-collapse { min-width:0; }
 .admin-nav .navbar-collapse > .d-flex { flex-wrap:wrap; }
 .admin-nav .nav-link { color:#cbd5e1; border-radius:.6rem; }

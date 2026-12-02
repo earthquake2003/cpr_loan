@@ -21,7 +21,7 @@ function nav_cls($page, $names) { return in_array($page, (array)$names, true) ? 
     <a class="navbar-brand" href="index.php"><i class="bi bi-heart-pulse-fill text-danger"></i> CPR Loan <span class="badge bg-danger align-middle ms-1" style="font-size:.6rem">แอดมิน</span></a>
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav"><span class="navbar-toggler-icon"></span></button>
     <div class="collapse navbar-collapse" id="nav">
-      <ul class="navbar-nav me-auto gap-lg-1 mt-2 mt-lg-0">
+      <ul class="navbar-nav gap-lg-1 mt-2 mt-lg-0">
         <li class="nav-item"><a class="nav-link <?= nav_cls($page, 'dashboard') ?>" href="index.php"><i class="bi bi-speedometer2"></i> แดชบอร์ด</a></li>
         <li class="nav-item"><a class="nav-link <?= nav_cls($page, ['loans','loan_view','return_form']) ?>" href="index.php?page=loans">
           <i class="bi bi-card-checklist"></i> รายการยืม-คืน
@@ -30,7 +30,7 @@ function nav_cls($page, $names) { return in_array($page, (array)$names, true) ? 
         <li class="nav-item"><a class="nav-link" href="index.php?page=loan_form"><i class="bi bi-plus-circle"></i> บันทึกการยืม</a></li>
         <li class="nav-item"><a class="nav-link <?= nav_cls($page, 'manikins') ?>" href="index.php?page=manikins"><i class="bi bi-person-standing"></i> จัดการหุ่น CPR</a></li>
       </ul>
-      <div class="d-flex align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2 ms-xxl-auto">
         <div class="dropdown">
           <button class="btn btn-sm btn-outline-light d-flex align-items-center gap-2" type="button"
                   id="adminProfileDropdown" data-bs-toggle="dropdown" aria-expanded="false">

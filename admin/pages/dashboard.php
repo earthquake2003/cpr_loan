@@ -91,10 +91,10 @@ $legacySt = $pdo->prepare("SELECT COALESCE(SUM(legacy_qty), 0) FROM (
 $legacySt->execute([$timelineEnd->format('Y-m-d'), $today, $monthStart->format('Y-m-d')]);
 $legacyQty = (int)$legacySt->fetchColumn();
 $cards = [
-  ['คงคลังทั้งหมด',     $registered, 'bi-box-seam',           '#dcfce7', '#15803d', 'manikins'],
   ['กำลังถูกยืม',       $borrowedQty, 'bi-box-arrow-up-right','#dbeafe', '#1d4ed8', 'loans&s=1'],
   ['คงเหลือวันนี้',      $avail,       'bi-check-circle',       '#fef3c7', '#b45309', 'manikins'],
   ['เกินกำหนดคืน',      $overdueQty,  'bi-exclamation-triangle','#fee2e2','#b91c1c', 'loans&s=overdue'],
+  ['คงคลังทั้งหมด',     $registered, 'bi-box-seam',           '#dcfce7', '#15803d', 'manikins'],
 ];
 ?>
 <!-- <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
