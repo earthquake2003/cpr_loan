@@ -8,6 +8,13 @@ echo json_encode([
     'available' => count($manikins),
     'unnamed_reserved' => cpr_legacy_reserved($pdo, $f, $t),
     'manikins' => array_map(static function ($manikin) {
-        return ['id' => (int)$manikin['id'], 'name' => $manikin['name']];
+        $color = preg_match('/^#[0-9A-Fa-f]{6}$/', (string)$manikin['color'])
+            ? strtoupper($manikin['color'])
+            : '#2563EB';
+        return [
+            'id' => (int)$manikin['id'],
+            'name' => $manikin['name'],
+            'color' => $color,
+        ];
     }, $manikins),
 ], JSON_UNESCAPED_UNICODE);

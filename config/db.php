@@ -44,20 +44,21 @@ function status_badge($row) {
 
 /* ---------- ทะเบียนหุ่น CPR ---------- */
 function cpr_total($pdo) {
-    return (int)$pdo->query("SELECT COUNT(*) FROM cpr_manikins WHERE is_active = 1")->fetchColumn();
+    return (int)$pdo->query("SELECT COUNT(*) FROM cpr_manikins WHERE is_active = 1 AND is_repair = 0")->fetchColumn();
 }
 
 function cpr_legacy_reserved($pdo, $from, $to, $excludeId = 0) {
-    $st = $pdo->prepare("SELECT l.cpr_qty, COUNT(lm.manikin_id) AS assigned_qty
+    $st = $pdo->prepare("SELECT GREATEST(l.cpr_qty - l.returned_cpr_qty, 0) AS remaining_qty,
+            COUNT(lm.manikin_id) AS assigned_qty
         FROM cpr_loans l
-        LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id
+        LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id AND lm.is_returned = 0
         WHERE l.id <> ? AND l.status IN (0,1,4)
           AND l.date_from <= ? AND GREATEST(l.date_to, ?) >= ?
-        GROUP BY l.id, l.cpr_qty");
+        GROUP BY l.id, l.cpr_qty, l.returned_cpr_qty");
     $st->execute([$excludeId, $to, date('Y-m-d'), $from]);
     $reserved = 0;
     foreach ($st->fetchAll() as $loan) {
-        $reserved += max(0, (int)$loan['cpr_qty'] - (int)$loan['assigned_qty']);
+        $reserved += max(0, (int)$loan['remaining_qty'] - (int)$loan['assigned_qty']);
     }
     return $reserved;
 }
@@ -66,20 +67,20 @@ function cpr_has_legacy_active_loans($pdo) {
     return (int)$pdo->query("SELECT COUNT(*) FROM (
         SELECT l.id
         FROM cpr_loans l
-        LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id
+        LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id AND lm.is_returned = 0
         WHERE l.status IN (0,1,4)
-        GROUP BY l.id, l.cpr_qty
-        HAVING l.cpr_qty > COUNT(lm.manikin_id)
+        GROUP BY l.id, l.cpr_qty, l.returned_cpr_qty
+        HAVING GREATEST(l.cpr_qty - l.returned_cpr_qty, 0) > COUNT(lm.manikin_id)
     ) legacy_loans")->fetchColumn() > 0;
 }
 
 function cpr_available_manikins($pdo, $from, $to, $excludeId = 0) {
-    $st = $pdo->prepare("SELECT m.id, m.name FROM cpr_manikins m
-        WHERE m.is_active = 1
+    $st = $pdo->prepare("SELECT m.id, m.name, m.color FROM cpr_manikins m
+        WHERE m.is_active = 1 AND m.is_repair = 0
           AND NOT EXISTS (
               SELECT 1 FROM cpr_loan_manikins lm
               JOIN cpr_loans l ON l.id = lm.loan_id
-              WHERE lm.manikin_id = m.id AND l.id <> ? AND l.status IN (0,1,4)
+              WHERE lm.manikin_id = m.id AND lm.is_returned = 0 AND l.id <> ? AND l.status IN (0,1,4)
                 AND l.date_from <= ? AND GREATEST(l.date_to, ?) >= ?
           )
         ORDER BY m.name, m.id");
@@ -98,10 +99,28 @@ function cpr_used($pdo, $from, $to, $excludeId = 0) {
     return max(0, cpr_total($pdo) - cpr_available($pdo, $from, $to, $excludeId));
 }
 
-function cpr_loan_manikin_names($pdo, $loanId) {
-    $st = $pdo->prepare("SELECT manikin_name FROM cpr_loan_manikins WHERE loan_id = ? ORDER BY manikin_name");
+function cpr_loan_manikin_names($pdo, $loanId, $outstandingOnly = false) {
+    $query = "SELECT manikin_name FROM cpr_loan_manikins WHERE loan_id = ?";
+    if ($outstandingOnly) $query .= " AND is_returned = 0";
+    $query .= " ORDER BY manikin_name";
+    $st = $pdo->prepare($query);
     $st->execute([$loanId]);
     return array_column($st->fetchAll(), 'manikin_name');
+}
+
+function pending_return_quantities($pdo, $loanId) {
+    $st = $pdo->prepare("SELECT item_name, qty FROM cpr_return_items
+        WHERE loan_id = ? AND is_confirmed = 0");
+    $st->execute([$loanId]);
+    $quantities = ['cpr' => 0, 'items' => 0];
+    foreach ($st->fetchAll() as $item) {
+        if (strpos($item['item_name'], 'หุ่น CPR') === 0) {
+            $quantities['cpr'] += (int)$item['qty'];
+        } else {
+            $quantities['items'] += (int)$item['qty'];
+        }
+    }
+    return $quantities;
 }
 
 function new_ref($pdo) {
@@ -119,17 +138,81 @@ function new_ref($pdo) {
 function default_return_rows($loan, $items, $manikins = []) {
     $rows = [];
     foreach ($manikins as $name) {
-        $rows[] = ['name' => 'หุ่น CPR - ' . $name, 'qty' => 1, 'cond' => 1, 'detail' => ''];
+        $rows[] = ['name' => 'หุ่น CPR - ' . $name, 'qty' => 1, 'max' => 1, 'cond' => 1, 'detail' => '', 'readonly' => true];
     }
-    if (!$rows) $rows[] = ['name' => 'หุ่น CPR (ไม่ระบุชื่อ)', 'qty' => $loan['cpr_qty'], 'cond' => 1, 'detail' => ''];
-    foreach ($items as $x) $rows[] = ['name' => $x['item_name'], 'qty' => $x['qty'], 'cond' => 1, 'detail' => ''];
+    $remainingCpr = max(0, (int)$loan['cpr_qty'] - (int)$loan['returned_cpr_qty']);
+    $unassignedCpr = max(0, $remainingCpr - count($manikins));
+    if ($unassignedCpr > 0) {
+        $rows[] = ['name' => 'หุ่น CPR (ไม่ระบุชื่อ)', 'qty' => $unassignedCpr, 'max' => $unassignedCpr, 'cond' => 1, 'detail' => '', 'readonly' => true];
+    }
+    $remainingItems = [];
+    foreach ($items as $item) {
+        $qty = max(0, (int)$item['qty'] - (int)($item['returned_qty'] ?? 0));
+        if ($qty > 0) $remainingItems[$item['item_name']] = ($remainingItems[$item['item_name']] ?? 0) + $qty;
+    }
+    foreach ($remainingItems as $itemName => $qty) {
+        $rows[] = ['name' => $itemName, 'qty' => $qty, 'max' => $qty, 'cond' => 1, 'detail' => '', 'readonly' => true];
+    }
     return $rows;
 }
+
+function loan_return_limits($pdo, $loan) {
+    $limits = [];
+    $manikinSt = $pdo->prepare("SELECT manikin_id, manikin_name FROM cpr_loan_manikins
+        WHERE loan_id = ? AND is_returned = 0 ORDER BY manikin_name");
+    $manikinSt->execute([$loan['id']]);
+    $manikins = $manikinSt->fetchAll();
+    foreach ($manikins as $manikin) {
+        $limits['หุ่น CPR - ' . $manikin['manikin_name']] = [
+            'kind' => 'manikin', 'id' => (int)$manikin['manikin_id'], 'max' => 1,
+        ];
+    }
+    $remainingCpr = max(0, (int)$loan['cpr_qty'] - (int)$loan['returned_cpr_qty']);
+    $unassignedCpr = max(0, $remainingCpr - count($manikins));
+    if ($unassignedCpr > 0) {
+        $limits['หุ่น CPR (ไม่ระบุชื่อ)'] = ['kind' => 'cpr', 'max' => $unassignedCpr];
+        $limits['หุ่น CPR'] = ['kind' => 'cpr', 'max' => $unassignedCpr];
+    }
+
+    $itemSt = $pdo->prepare("SELECT item_name, SUM(GREATEST(qty - returned_qty, 0)) AS remaining_qty
+        FROM cpr_loan_items WHERE loan_id = ? GROUP BY item_name");
+    $itemSt->execute([$loan['id']]);
+    foreach ($itemSt->fetchAll() as $item) {
+        $remaining = (int)$item['remaining_qty'];
+        if ($remaining > 0 && !isset($limits[$item['item_name']])) {
+            $limits[$item['item_name']] = ['kind' => 'item', 'max' => $remaining];
+        }
+    }
+    return $limits;
+}
+
+function return_items_for_loan_error($pdo, $loan, $items, $pendingItems = null) {
+    $limits = loan_return_limits($pdo, $loan);
+    $pending = [];
+    if ($pendingItems !== null) {
+        foreach ($pendingItems as $item) $pending[$item['item_name']] = ($pending[$item['item_name']] ?? 0) + (int)$item['qty'];
+    }
+    $seen = [];
+    foreach ($items as $item) {
+        if (isset($seen[$item['name']])) return 'พบรายการซ้ำ กรุณาส่งคืนแต่ละรายการเพียงครั้งเดียว';
+        $seen[$item['name']] = true;
+        if (!isset($limits[$item['name']])) return 'พบรายการที่ไม่ได้อยู่ในใบยืม หรือคืนรายการนี้ไปแล้ว';
+        if ($item['qty'] > $limits[$item['name']]['max']) return 'จำนวนคืนเกินจำนวนที่ยังค้าง';
+        if ($pendingItems !== null && $item['qty'] > ($pending[$item['name']] ?? 0)) {
+            return 'จำนวนรับคืนต้องไม่เกินจำนวนที่ผู้ยืมแจ้ง';
+        }
+    }
+    return '';
+}
+
 function return_rows($rows) {
     foreach ($rows as $i => $r) { ?>
   <div class="row g-2 mb-2 align-items-center">
-    <div class="col-md-4"><input name="item_name[]" class="form-control" value="<?= h($r['name']) ?>" <?= $i === 0 ? 'readonly' : '' ?> placeholder="ชื่ออุปกรณ์"></div>
-    <div class="col-5 col-md-2"><input type="number" min="0" name="item_qty[]" class="form-control" value="<?= h($r['qty']) ?>" placeholder="จำนวน"></div>
+    <div class="col-md-4"><input name="item_name[]" class="form-control" value="<?= h($r['name']) ?>" <?= !empty($r['readonly']) ? 'readonly' : '' ?> placeholder="ชื่ออุปกรณ์"></div>
+    <div class="col-5 col-md-2">
+      <input type="number" min="0" max="<?= (int)($r['max'] ?? $r['qty']) ?>" name="item_qty[]" class="form-control" value="<?= h($r['qty']) ?>" placeholder="จำนวน">
+      <div class="form-text">สูงสุด <?= (int)($r['max'] ?? $r['qty']) ?></div>
+    </div>
     <div class="col-7 col-md-2"><select name="item_cond[]" class="form-select" data-cond>
       <?php foreach (COND as $k => $v): ?><option value="<?= $k ?>" <?= (int)$r['cond'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
     </select></div>
@@ -142,9 +225,11 @@ function collect_return_items($p) {
     foreach (($p['item_name'] ?? []) as $i => $n) {
         $n = trim($n);
         if ($n === '') continue;
+        $qty = max(0, (int)($p['item_qty'][$i] ?? 0));
+        if ($qty === 0) continue;
         $c = (int)($p['item_cond'][$i] ?? 1);
         if (!isset(COND[$c])) $c = 1;
-        $out[] = ['name' => mb_substr($n, 0, 200), 'qty' => max(0, (int)($p['item_qty'][$i] ?? 0)),
+        $out[] = ['name' => mb_substr($n, 0, 200), 'qty' => $qty,
                   'cond' => $c, 'detail' => mb_substr(trim($p['item_detail'][$i] ?? ''), 0, 255)];
     }
     return $out;
@@ -152,12 +237,12 @@ function collect_return_items($p) {
 function return_items_error($items) {
     if (!$items) return 'กรุณากรอกรายการอุปกรณ์ที่คืนอย่างน้อย 1 รายการ';
     foreach ($items as $x) {
-        if ($x['cond'] !== 1 && $x['detail'] === '') return 'กรุณาระบุรายละเอียดของอุปกรณ์ที่ชำรุด/สูญหาย';
+        if ($x['qty'] > 0 && $x['cond'] !== 1 && $x['detail'] === '') return 'กรุณาระบุรายละเอียดของอุปกรณ์ที่ชำรุด/สูญหาย';
     }
     return '';
 }
-function replace_return_items($pdo, $loanId, $items) {
-    $pdo->prepare("DELETE FROM cpr_return_items WHERE loan_id = ?")->execute([$loanId]);
-    $ins = $pdo->prepare("INSERT INTO cpr_return_items (loan_id, item_name, qty, item_cond, detail) VALUES (?,?,?,?,?)");
-    foreach ($items as $x) $ins->execute([$loanId, $x['name'], $x['qty'], $x['cond'], $x['detail']]);
+function replace_return_items($pdo, $loanId, $items, $confirmed = false, $returnDate = null) {
+    $pdo->prepare("DELETE FROM cpr_return_items WHERE loan_id = ? AND is_confirmed = 0")->execute([$loanId]);
+    $ins = $pdo->prepare("INSERT INTO cpr_return_items (loan_id, item_name, qty, item_cond, detail, return_date, is_confirmed) VALUES (?,?,?,?,?,?,?)");
+    foreach ($items as $x) $ins->execute([$loanId, $x['name'], $x['qty'], $x['cond'], $x['detail'], $returnDate, $confirmed ? 1 : 0]);
 }

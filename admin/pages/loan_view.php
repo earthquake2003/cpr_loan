@@ -13,6 +13,16 @@ $displayPhone = strlen($phoneDigits) === 10 && $phoneDigits[0] === '0'
 $ret = $pdo->prepare("SELECT * FROM cpr_return_items WHERE loan_id = ?"); $ret->execute([$id]); $ret = $ret->fetchAll();
 $s = (int)$l['status'];
 $isOverdue = $s === 1 && !empty($l['due_date']) && $l['due_date'] < date('Y-m-d');
+$cprReturnedQty = (int)$l['returned_cpr_qty'];
+$cprOutstandingQty = max(0, (int)$l['cpr_qty'] - $cprReturnedQty);
+$returnedItemsSt = $pdo->prepare("SELECT COALESCE(SUM(returned_qty), 0) FROM cpr_loan_items WHERE loan_id = ?");
+$returnedItemsSt->execute([$id]);
+$returnedExtraQty = (int)$returnedItemsSt->fetchColumn();
+$remainingItemsSt = $pdo->prepare("SELECT COALESCE(SUM(GREATEST(qty - returned_qty, 0)), 0) FROM cpr_loan_items WHERE loan_id = ?");
+$remainingItemsSt->execute([$id]);
+$remainingExtraQty = (int)$remainingItemsSt->fetchColumn();
+$hasPartialReturn = $cprReturnedQty > 0 || $returnedExtraQty > 0;
+$pendingReturnQty = pending_return_quantities($pdo, $id);
 $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -42,11 +52,15 @@ $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
         <dt class="col-sm-4 text-muted fw-normal">หุ่น CPR</dt>
         <dd class="col-sm-8">
           <div class=""><?= (int)$l['cpr_qty'] ?> ตัว</div>
+          <?php if ($hasPartialReturn): ?><div class="small text-warning-emphasis">รับคืนแล้ว <?= $cprReturnedQty ?> ตัว · ยังค้าง <?= $cprOutstandingQty ?> ตัว</div><?php endif; ?>
           <div class="small text-muted mt-1"><?php if ($manikins): ?>รายชื่อ: <?= implode(', ', array_map('h', $manikins)) ?><?php else: ?>รายการเดิมไม่ระบุชื่อหุ่น<?php endif; ?></div>
         </dd>
         <?php if ($items): ?>
         <dt class="col-sm-4 text-muted fw-normal">อุปกรณ์เพิ่มเติม</dt>
-        <dd class="col-sm-8"><?php foreach ($items as $x) echo h($x['item_name']) . ' × ' . (int)$x['qty'] . '<br>'; ?></dd>
+        <dd class="col-sm-8"><?php foreach ($items as $x): ?>
+          <?= h($x['item_name']) ?> × <?= (int)$x['qty'] ?>
+          <?php if ((int)$x['returned_qty'] > 0): ?><span class="small text-muted">(คืนแล้ว <?= (int)$x['returned_qty'] ?>, ค้าง <?= max(0, (int)$x['qty'] - (int)$x['returned_qty']) ?>)</span><?php endif; ?><br>
+        <?php endforeach; ?></dd>
         <?php endif; ?>
         <dt class="col-sm-4 text-muted fw-normal">กำหนดส่งคืน</dt><dd class="col-sm-8"><?= thdate($l['due_date']) ?></dd>
         <dt class="col-sm-4 text-muted fw-normal">ผู้ให้ยืม</dt><dd class="col-sm-8"><?= h($l['lender_name'] ?: '-') ?></dd>
@@ -56,14 +70,15 @@ $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
 
     <?php if ($ret): ?>
     <div class="card"><div class="card-body p-4">
-      <h6 class="mb-3">ส่วนที่ 2: รายการส่งคืน <?= $s === 4 ? '<span class="badge bg-info text-dark">ผู้ยืมแจ้งเอง — รอตรวจสอบ</span>' : '' ?></h6>
+      <h6 class="mb-3">รายการรับคืน <?= $s === 4 ? '<span class="badge bg-info text-dark">ผู้ยืมแจ้งเอง — รอตรวจสอบ</span>' : '' ?></h6>
       <p class="small mb-2">วันที่คืน: <b><?= thdate($l['return_date']) ?></b> · ผู้ส่งคืน: <b><?= h($l['returner_name']) ?></b>
         <?php if ($s === 2): ?> · ผู้รับคืน: <b><?= h($l['receiver_name']) ?></b><?php endif; ?></p>
       <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-        <thead><tr><th>รายการ</th><th>จำนวน</th><th>สภาพ</th><th>รายละเอียด</th></tr></thead>
+        <thead><tr><th>รายการ</th><th>จำนวน</th><th>วันที่</th><th>สภาพ</th><th>รายละเอียด</th><th>สถานะ</th></tr></thead>
         <tbody><?php foreach ($ret as $x): ?>
           <tr class="<?= $x['item_cond'] == 1 ? '' : 'table-danger' ?>"><td><?= h($x['item_name']) ?></td><td><?= (int)$x['qty'] ?></td>
-              <td><?= h(COND[$x['item_cond']] ?? '-') ?></td><td><?= h($x['detail']) ?></td></tr>
+              <td><?= thdate($x['return_date']) ?></td><td><?= h(COND[$x['item_cond']] ?? '-') ?></td><td><?= h($x['detail']) ?></td>
+              <td><?= !empty($x['is_confirmed']) ? '<span class="badge bg-success">รับแล้ว</span>' : '<span class="badge bg-warning text-dark">รอยืนยัน</span>' ?></td></tr>
         <?php endforeach; ?></tbody>
       </table></div>
     </div></div>
@@ -95,6 +110,9 @@ $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
     <?php elseif ($s === 4): ?>
     <div class="card mb-3 border-start border-4 border-success"><div class="card-body p-4">
       <h6><i class="bi bi-box-arrow-in-down text-success"></i> ผู้ยืมแจ้งคืนแล้ว — ตรวจสอบและยืนยัน</h6>
+      <?php if ($pendingReturnQty['cpr'] < $cprOutstandingQty || $pendingReturnQty['items'] < $remainingExtraQty): ?>
+      <div class="alert alert-warning small">แจ้งคืนมาไม่ครบ — หลังยืนยันยังค้างหุ่น CPR <?= max(0, $cprOutstandingQty - $pendingReturnQty['cpr']) ?> ตัว และอุปกรณ์เพิ่มเติม <?= max(0, $remainingExtraQty - $pendingReturnQty['items']) ?> ชิ้น</div>
+      <?php endif; ?>
       <p class="small text-muted">ตรวจสภาพอุปกรณ์ที่คืน (สมบูรณ์/ชำรุด/สูญหาย) แล้วบันทึกเป็นผู้รับคืน</p>
       <a class="btn btn-success w-100" href="index.php?page=return_form&id=<?= $id ?>"><i class="bi bi-clipboard2-check"></i> ตรวจสอบและยืนยันรับคืน</a>
     </div></div>
@@ -103,6 +121,9 @@ $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
     <div class="alert alert-danger"><i class="bi bi-exclamation-triangle"></i> เกินกำหนดคืน — กำหนดส่งคืน <?= thdate($l['due_date']) ?> </div>
     <?php else: ?>
     <div class="alert alert-primary"><i class="bi bi-box-arrow-up-right"></i> กำลังยืมอยู่ — บันทึกการรับคืนได้เมื่อได้รับอุปกรณ์แล้ว</div>
+    <?php endif; ?>
+    <?php if ($hasPartialReturn): ?>
+    <div class="alert alert-warning"><i class="bi bi-exclamation-circle"></i> คืนบางส่วนแล้ว — ยังคืนไม่ครบ<?php if ($cprOutstandingQty > 0): ?> เหลือหุ่น CPR <?= $cprOutstandingQty ?> ตัว<?php endif; ?><?php if ($remainingExtraQty > 0): ?><?php if ($cprOutstandingQty > 0): ?> และ<?php endif; ?> อุปกรณ์เพิ่มเติม <?= $remainingExtraQty ?> ชิ้น<?php endif; ?></div>
     <?php endif; ?>
     <a class="btn btn-success w-100 mb-3" href="index.php?page=return_form&id=<?= $id ?>"><i class="bi bi-box-arrow-in-down"></i> บันทึกการรับคืน</a>
     <?php elseif ($s === 2): ?>

@@ -3,16 +3,17 @@ $today = date('Y-m-d');
 $todayDate = new DateTimeImmutable($today);
 $monthStart = $todayDate->modify('first day of this month');
 $loanStatusSt = $pdo->prepare("SELECT
-    COALESCE(SUM(CASE WHEN status = 0 THEN cpr_qty ELSE 0 END), 0) AS pending_qty,
-    COALESCE(SUM(CASE WHEN status = 1 AND (due_date >= ? OR due_date IS NULL) THEN cpr_qty ELSE 0 END), 0) AS borrowed_qty,
-    COALESCE(SUM(CASE WHEN status = 1 AND due_date < ? THEN cpr_qty ELSE 0 END), 0) AS overdue_qty,
-    COALESCE(SUM(CASE WHEN status = 4 THEN cpr_qty ELSE 0 END), 0) AS returning_qty
+    COALESCE(SUM(CASE WHEN status = 0 THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS pending_qty,
+    COALESCE(SUM(CASE WHEN status = 1 AND (due_date >= ? OR due_date IS NULL) THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS borrowed_qty,
+    COALESCE(SUM(CASE WHEN status = 1 AND due_date < ? THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS overdue_qty,
+    COALESCE(SUM(CASE WHEN status = 4 THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS returning_qty
     FROM cpr_loans WHERE status IN (0, 1, 4)");
 $loanStatusSt->execute([$today, $today]);
 $loanStatus = $loanStatusSt->fetch();
 $pendingQty = (int)$loanStatus['pending_qty'];
 $borrowedQty = (int)$loanStatus['borrowed_qty'];
 $overdueQty = (int)$loanStatus['overdue_qty'];
+$borrowedTotalQty = $borrowedQty + $overdueQty;
 $returningQty = (int)$loanStatus['returning_qty'];
 $activeLoanQty = $pendingQty + $borrowedQty + $overdueQty + $returningQty;
 $loanStatusItems = [
@@ -44,6 +45,16 @@ if ($activeLoanQty > 0) {
 }
 $avail = cpr_available($pdo, $today, $today);
 $registered = (int)$pdo->query("SELECT COUNT(*) FROM cpr_manikins")->fetchColumn();
+$manikinLoanStats = $pdo->query("SELECT m.name, m.color, COUNT(l.id) AS loan_count
+    FROM cpr_manikins m
+    LEFT JOIN cpr_loan_manikins lm ON lm.manikin_id = m.id
+    LEFT JOIN cpr_loans l ON l.id = lm.loan_id AND l.status IN (1,2,4)
+    GROUP BY m.id, m.name, m.color
+    ORDER BY loan_count DESC, m.name")->fetchAll();
+$manikinLoanMax = 1;
+foreach ($manikinLoanStats as $manikinLoanStat) {
+    $manikinLoanMax = max($manikinLoanMax, (int)$manikinLoanStat['loan_count']);
+}
 $dueSt = $pdo->prepare("SELECT * FROM cpr_loans WHERE status IN (1,4) AND due_date <= ? ORDER BY due_date LIMIT 8");
 $dueSt->execute([date('Y-m-d', strtotime('+3 days'))]);
 $due = $dueSt->fetchAll();
@@ -58,10 +69,18 @@ for ($i = 11; $i >= 0; $i--) {
                           'year' => (int)$month->format('y') + 43];
 }
 $monthEnd = $monthStart->modify('+1 month');
-$monthSt = $pdo->prepare("SELECT DATE_FORMAT(approved_at, '%Y-%m') AS loan_month, COUNT(*) AS loan_count
-    FROM cpr_loans WHERE approved_at >= ? AND approved_at < ? AND status IN (1,2,4) GROUP BY loan_month");
+$monthSt = $pdo->prepare("SELECT DATE_FORMAT(l.approved_at, '%Y-%m') AS loan_month,
+        SUM(CASE WHEN COALESCE(lm.manikin_count, 0) > 0 THEN lm.manikin_count ELSE l.cpr_qty END) AS manikin_count
+    FROM cpr_loans l
+    LEFT JOIN (
+        SELECT loan_id, COUNT(*) AS manikin_count
+        FROM cpr_loan_manikins
+        GROUP BY loan_id
+    ) lm ON lm.loan_id = l.id
+    WHERE l.approved_at >= ? AND l.approved_at < ? AND l.status IN (1,2,4)
+    GROUP BY loan_month");
 $monthSt->execute([$monthStart->modify('-11 months')->format('Y-m-d'), $monthEnd->format('Y-m-d')]);
-foreach ($monthSt->fetchAll() as $row) $monthCounts[$row['loan_month']] = (int)$row['loan_count'];
+foreach ($monthSt->fetchAll() as $row) $monthCounts[$row['loan_month']] = (int)$row['manikin_count'];
 $monthMax = max(1, max($monthCounts));
 
 $timelineEnd = $monthStart->modify('+6 months')->modify('-1 day');
@@ -72,7 +91,7 @@ $manikins = $pdo->query("SELECT id, name FROM cpr_manikins WHERE is_active = 1 O
 $timelineSt = $pdo->prepare("SELECT m.id, l.id AS loan_id, l.ref_code, l.borrower_name, l.status, l.date_from,
         GREATEST(COALESCE(l.due_date, l.date_to), ?) AS display_end
     FROM cpr_manikins m
-    LEFT JOIN cpr_loan_manikins lm ON lm.manikin_id = m.id
+    LEFT JOIN cpr_loan_manikins lm ON lm.manikin_id = m.id AND lm.is_returned = 0
     LEFT JOIN cpr_loans l ON l.id = lm.loan_id AND l.status IN (0,1,4)
         AND l.date_from <= ? AND GREATEST(COALESCE(l.due_date, l.date_to), ?) >= ?
     WHERE m.is_active = 1
@@ -83,18 +102,18 @@ foreach ($timelineSt->fetchAll() as $row) {
     if ($row['loan_id'] !== null) $timelineLoans[$row['id']][] = $row;
 }
 $legacySt = $pdo->prepare("SELECT COALESCE(SUM(legacy_qty), 0) FROM (
-    SELECT GREATEST(l.cpr_qty - COUNT(lm.manikin_id), 0) AS legacy_qty
-    FROM cpr_loans l LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id
+    SELECT GREATEST(l.cpr_qty - l.returned_cpr_qty - COUNT(lm.manikin_id), 0) AS legacy_qty
+    FROM cpr_loans l LEFT JOIN cpr_loan_manikins lm ON lm.loan_id = l.id AND lm.is_returned = 0
     WHERE l.status IN (0,1,4) AND l.date_from <= ? AND GREATEST(COALESCE(l.due_date, l.date_to), ?) >= ?
-    GROUP BY l.id, l.cpr_qty
+    GROUP BY l.id, l.cpr_qty, l.returned_cpr_qty
 ) legacy_loans");
 $legacySt->execute([$timelineEnd->format('Y-m-d'), $today, $monthStart->format('Y-m-d')]);
 $legacyQty = (int)$legacySt->fetchColumn();
 $cards = [
-  ['กำลังถูกยืม',       $borrowedQty, 'bi-box-arrow-up-right','#dbeafe', '#1d4ed8', 'loans&s=1'],
-  ['คงเหลือวันนี้',      $avail,       'bi-check-circle',       '#fef3c7', '#b45309', 'manikins'],
-  ['เกินกำหนดคืน',      $overdueQty,  'bi-exclamation-triangle','#fee2e2','#b91c1c', 'loans&s=overdue'],
-  ['คงคลังทั้งหมด',     $registered, 'bi-box-seam',           '#dcfce7', '#15803d', 'manikins'],
+  ['คงเหลือวันนี้',      $avail,       'bi-check-circle',       '#d3f0da', '#15803d', 'manikins'],
+  ['กำลังถูกยืม',       $borrowedTotalQty, 'bi-box-arrow-up-right','#dbeafe', '#1d4ed8', 'loans&s=1'],
+  ['เกินกำหนดคืน',      $overdueQty,  'bi-exclamation-triangle','#fee2e2','#ff0a0a', 'loans&s=overdue'],
+  ['คงคลังทั้งหมด',     $registered, 'bi-box-seam',           '#d4d6d5', '#000000', 'manikins'],
 ];
 ?>
 <!-- <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -149,8 +168,8 @@ $cards = [
                 <?php else: ?><?= status_badge($r) ?><?php if ($lateDays): ?><div class="small text-danger mt-1">เกินมา <?= $lateDays ?> วัน</div><?php endif; ?><?php endif; ?>
               </td>
               <td class="text-end text-nowrap">
-                <button type="button" class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#borrowerPhoneModal"
-                        data-phone="<?= h($r['borrower_phone']) ?>" aria-label="แสดงเบอร์โทรของ<?= h($r['borrower_name']) ?>">
+                <button type="button" class="btn btn-sm btn-outline-success" data-phone-popup
+                        data-phone="<?= h($r['borrower_phone']) ?>" data-borrower="<?= h($r['borrower_name']) ?>" aria-label="แสดงเบอร์โทรของ<?= h($r['borrower_name']) ?>">
                   <i class="bi bi-telephone"></i> โทร
                 </button>
                 <!-- <?php if ((int)$r['status'] === 4): ?>
@@ -165,29 +184,40 @@ $cards = [
   </div>
 </div>
 
-<div class="modal fade" id="borrowerPhoneModal" tabindex="-1" aria-labelledby="borrowerPhoneModalTitle" aria-hidden="true">
-  <div class="modal-dialog modal-sm modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header py-2">
-        <h5 class="modal-title fs-6" id="borrowerPhoneModalTitle">เบอร์โทรผู้ยืม</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="ปิด"></button>
-      </div>
-      <div class="modal-body text-center">
-        <div class="text-muted small mb-1">หมายเลขโทรศัพท์</div>
-        <div id="borrowerPhoneNumber" class="fs-4 fw-semibold"></div>
-      </div>
-      <div class="modal-footer py-2">
-        <button type="button" class="btn btn-light" data-bs-dismiss="modal">ปิด</button>
-      </div>
-    </div>
-  </div>
-</div>
 <script>
 (function () {
-  var modal = document.getElementById('borrowerPhoneModal');
-  modal.addEventListener('show.bs.modal', function (event) {
-    var phone = event.relatedTarget.getAttribute('data-phone');
-    document.getElementById('borrowerPhoneNumber').textContent = phone;
+  document.querySelectorAll('[data-phone-popup]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var phone = button.getAttribute('data-phone') || '';
+      var borrower = button.getAttribute('data-borrower') || '';
+      Swal.fire({
+        title: 'เบอร์โทรผู้ยืม',
+        html: '<div class="text-muted small mb-1">หมายเลขโทรศัพท์</div><div id="borrowerPhoneNumber" class="fs-4 fw-semibold"></div><div id="borrowerPhoneCopyStatus" class="small mt-2" aria-live="polite"></div>',
+        showDenyButton: true,
+        confirmButtonText: 'ปิด',
+        denyButtonText: 'คัดลอกเบอร์',
+        confirmButtonColor: '#e11d48',
+        denyButtonColor: '#2563eb',
+        didOpen: function () {
+          Swal.getPopup().querySelector('#borrowerPhoneNumber').textContent = phone;
+          Swal.getPopup().setAttribute('aria-label', 'เบอร์โทรของ ' + borrower);
+        },
+        preDeny: function () {
+          var status = Swal.getPopup().querySelector('#borrowerPhoneCopyStatus');
+          if (!navigator.clipboard || !navigator.clipboard.writeText) {
+            status.textContent = 'คัดลอกไม่ได้ กรุณาคัดลอกหมายเลขด้วยตนเอง';
+            return false;
+          }
+          return navigator.clipboard.writeText(phone).then(function () {
+            status.textContent = 'คัดลอกเบอร์โทรแล้ว';
+            return false;
+          }).catch(function () {
+            status.textContent = 'คัดลอกไม่สำเร็จ กรุณาคัดลอกหมายเลขด้วยตนเอง';
+            return false;
+          });
+        }
+      });
+    });
   });
 })();
 </script>
@@ -195,10 +225,10 @@ $cards = [
 <div class="row g-3 mt-0">
   <div class="col-12">
     <div class="card"><div class="card-body">
-      <h6><i class="bi bi-bar-chart-line text-primary"></i> การยืมที่อนุมัติรายเดือน (12 เดือนล่าสุด)</h6>
+      <h6><i class="bi bi-bar-chart-line text-primary"></i> จำนวนหุ่นที่ยืมรายเดือน (12 เดือนล่าสุด)</h6>
       <div class="monthly-chart mt-3">
         <?php foreach ($monthCounts as $key => $count): $barHeight = $count ? max(4, round($count / $monthMax * 100)) : 0; ?>
-        <div class="monthly-chart-item" title="<?= h($monthLabels[$key]['name'] . ' ' . $monthLabels[$key]['year'] . ': ' . $count . ' รายการ') ?>">
+        <div class="monthly-chart-item" title="<?= h($monthLabels[$key]['name'] . ' ' . $monthLabels[$key]['year'] . ': ' . $count . ' ตัว') ?>">
           <span class="monthly-chart-count"><?= $count ?></span>
           <div class="monthly-chart-bar-wrap"><div class="monthly-chart-bar" style="height:<?= $barHeight ?>%"></div></div>
           <span class="monthly-chart-label"><?= h($monthLabels[$key]['name']) ?><small><?= $monthLabels[$key]['year'] ?></small></span>
@@ -209,9 +239,36 @@ $cards = [
   </div>
   <div class="col-12">
     <div class="card"><div class="card-body">
+        <h6><i class="bi bi-bar-chart-fill text-brand me-1"></i> จำนวนครั้งที่หุ่นแต่ละตัวถูกยืม</h6>
+        <?php if (!$manikinLoanStats): ?>
+        <div class="text-muted small py-3">ยังไม่มีทะเบียนหุ่น CPR</div>
+        <?php else: ?>
+        <div class="d-grid gap-2 mt-3">
+          <?php foreach ($manikinLoanStats as $manikinLoanStat):
+              $loanCount = (int)$manikinLoanStat['loan_count'];
+              $barWidth = $loanCount ? max(2, round($loanCount / $manikinLoanMax * 100)) : 0;
+              $barColor = preg_match('/^#[0-9A-Fa-f]{6}$/', (string)$manikinLoanStat['color'])
+                  ? $manikinLoanStat['color']
+                  : '#2563eb';
+          ?>
+          <div class="d-flex align-items-center gap-3">
+            <div class="small text-truncate flex-shrink-0" style="width:8rem" title="<?= h($manikinLoanStat['name']) ?>"><?= h($manikinLoanStat['name']) ?></div>
+            <div class="progress flex-grow-1" style="height:.8rem" role="progressbar"
+                 aria-label="<?= h($manikinLoanStat['name']) ?>"
+                 aria-valuenow="<?= $loanCount ?>" aria-valuemin="0" aria-valuemax="<?= $manikinLoanMax ?>">
+              <div class="progress-bar" style="width:<?= $barWidth ?>%;background-color:<?= h($barColor) ?>"></div>
+            </div>
+            <div class="small text-nowrap"><?= $loanCount ?> ครั้ง</div>
+          </div>
+          <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+    </div></div>
+  </div>
+ <!--<div class="col-12">
+    <div class="card"><div class="card-body">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h6 class="mb-0"><i class="bi bi-calendar-range text-brand"></i> ไทม์ไลน์หุ่น CPR รายตัว (6 เดือน)</h6>
-        <!-- <div class="small text-muted">แสดงรายการกำลังยืมของหุ่น</div> -->
       </div>
       <?php if (!$manikins): ?>
       <div class="text-muted small py-3">ไม่มีหุ่นที่เปิดใช้งานในทะเบียน</div>
@@ -248,12 +305,12 @@ $cards = [
         <?php endforeach; ?>
       </div>
       <div class="d-flex gap-3 flex-wrap small text-muted mt-3">
-        <!-- <span><i class="timeline-legend timeline-pending"></i> รอตรวจสอบ</span> -->
-        <span><i class="timeline-legend timeline-loaned"></i> กำลังยืม</span>
+        span><i class="timeline-legend timeline-pending"></i> รอตรวจสอบ</span> -->
         <!-- <span><i class="timeline-legend timeline-returning"></i> รอยืนยันคืน</span> -->
       </div>
       <?php if ($legacyQty): ?><div class="small text-muted mt-2">มีหุ่น <?= $legacyQty ?> ตัวในใบยืมเดิมที่ยังไม่ระบุชื่อ จึงไม่สามารถระบุตำแหน่งในไทม์ไลน์รายตัวได้</div><?php endif; ?>
       <?php endif; ?>
     </div></div>
   </div>
-</div>
+</div> 
+

@@ -7,7 +7,7 @@ $per = 15;
 
 $where = []; $params = [];
 if ($s === 'overdue') { $where[] = "status=1 AND due_date < ?"; $params[] = $today; }
-elseif ($s === '1') { $where[] = "status=1 AND (due_date >= ? OR due_date IS NULL)"; $params[] = $today; }
+elseif ($s === '1') { $where[] = "status=1"; }
 elseif (in_array($s, ['0','1','2','3','4'], true)) { $where[] = "status = ?"; $params[] = (int)$s; }
 else $s = 'all';
 if ($q !== '') {
@@ -26,8 +26,7 @@ $rows = $st->fetchAll();
 
 $cnt = [];
 foreach ($pdo->query("SELECT status, COUNT(*) c FROM cpr_loans GROUP BY status") as $r) $cnt[(int)$r['status']] = (int)$r['c'];
-$currentSt = $pdo->prepare("SELECT COUNT(*) FROM cpr_loans WHERE status=1 AND (due_date >= ? OR due_date IS NULL)");
-$currentSt->execute([$today]);
+$currentSt = $pdo->query("SELECT COUNT(*) FROM cpr_loans WHERE status=1");
 $od = $pdo->prepare("SELECT COUNT(*) FROM cpr_loans WHERE status=1 AND due_date < ?"); $od->execute([$today]);
 $tabs = ['all' => ['ทั้งหมด', array_sum($cnt)], '1' => ['กำลังยืม', (int)$currentSt->fetchColumn()],
          'overdue' => ['เกินกำหนด', (int)$od->fetchColumn()],
@@ -57,7 +56,9 @@ function lurl($s, $q, $p = 1) { return 'index.php?page=loans&s=' . urlencode($s)
       <td><code class="text-brand"><?= h($r['ref_code']) ?></code><div class="small text-muted">#<?= $r['id'] ?></div></td>
       <td><div class="fw-bold"><?= h($r['department']) ?></div><div><?= h($r['borrower_name']) ?></div><div class="small text-muted"><?= h($r['borrower_phone']) ?></div></td>
       <td class="small"><?= thdate($r['date_from']) ?> – <?= thdate($r['date_to']) ?><div class="text-muted"><?= (int)$r['total_days'] ?> วัน</div></td>
-      <td><?= (int)$r['cpr_qty'] ?> ตัว</td>
+      <td><?= (int)$r['cpr_qty'] ?> ตัว
+        <?php if ((int)$r['returned_cpr_qty'] > 0): ?><div class="small text-warning-emphasis">คืนแล้ว <?= (int)$r['returned_cpr_qty'] ?> · ค้าง <?= max(0, (int)$r['cpr_qty'] - (int)$r['returned_cpr_qty']) ?></div><?php endif; ?>
+      </td>
       <td><?= status_badge($r) ?></td>
       <td class="text-end text-nowrap">
         <a class="btn btn-sm btn-outline-secondary" href="index.php?page=loan_view&id=<?= $r['id'] ?>">ดู</a>

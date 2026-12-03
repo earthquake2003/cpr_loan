@@ -45,7 +45,9 @@ function f($v, $min = 120) { return '<span class="fill" style="min-width:' . $mi
   <div>นำไปใช้ในภารกิจ/โครงการ: <?= f($l['purpose'], 330) ?></div>
   <div>ระยะเวลาที่ยืม: ตั้งแต่วันที่ <?= f(thdate($l['date_from']), 110) ?> ถึงวันที่ <?= f(thdate($l['date_to']), 110) ?> (รวม <?= f($l['total_days'], 40) ?> วัน)</div>
   <div><b>รายการอุปกรณ์ที่ขอยืม</b></div>
-  <div>หุ่น CPR ที่ยืม: <?= $manikins ? implode(', ', array_map('h', $manikins)) : f($l['cpr_qty'], 70) . ' ตัว (รายการเดิมไม่ระบุชื่อ)' ?></div>
+  <div>หุ่น CPR ที่ยืม: <?= $manikins ? implode(', ', array_map('h', $manikins)) : f($l['cpr_qty'], 70) . ' ตัว (รายการเดิมไม่ระบุชื่อ)' ?>
+    <?php if ((int)$l['returned_cpr_qty'] > 0): ?> · คืนแล้ว <?= (int)$l['returned_cpr_qty'] ?> / <?= (int)$l['cpr_qty'] ?> ตัว · ค้าง <?= max(0, (int)$l['cpr_qty'] - (int)$l['returned_cpr_qty']) ?> ตัว<?php endif; ?>
+  </div>
   <div>อุปกรณ์ที่ยืมเพิ่มเติม:</div>
   <?php for ($i = 0; $i < 3; $i++): $x = $items[$i] ?? null; ?>
   <div style="padding-left:10px"><?= $i + 1 ?>. <?= f($x['item_name'] ?? '', 300) ?> จำนวน <?= f($x['qty'] ?? '', 60) ?> ชิ้น/ชุด</div>
@@ -60,9 +62,9 @@ function f($v, $min = 120) { return '<span class="fill" style="min-width:' . $mi
   <h4>ส่วนที่ 2: รายการส่งคืนอุปกรณ์</h4>
   <div>วันที่คืนอุปกรณ์: <?= f(thdate($l['return_date']), 200) ?></div>
   <div>ชื่อ-นามสกุล ผู้ส่งคืน: <?= f($l['returner_name'], 260) ?></div>
-  <div><b>ตรวจสอบสภาพอุปกรณ์ ณ วันที่คืน</b> (รายการ / จำนวนที่คืน / สภาพสมบูรณ์ / ชำรุด-สูญหาย ระบุรายละเอียด)</div>
+  <div><b>ตรวจสอบสภาพอุปกรณ์ ณ วันที่คืน</b> (รายการ / จำนวนที่คืน / วันที่ / สภาพ / รายละเอียด)</div>
   <?php for ($i = 0; $i < 4; $i++): $x = $ret[$i] ?? null; ?>
-  <div style="padding-left:10px"><?= $i + 1 ?>. <?= f($x['item_name'] ?? '', 200) ?> <?= f($x['qty'] ?? '', 40) ?> ชิ้น
+  <div style="padding-left:10px"><?= $i + 1 ?>. <?= f($x['item_name'] ?? '', 200) ?> <?= f($x['qty'] ?? '', 40) ?> ชิ้น <?= f($x ? thdate($x['return_date']) : '', 100) ?>
     <?= $x ? ($x['item_cond'] == 1 ? '☑' : '☐') : '☐' ?> สมบูรณ์
     <?= $x ? ($x['item_cond'] != 1 ? '☑' : '☐') : '☐' ?> ชำรุด/สูญหาย <?= f($x && $x['item_cond'] != 1 ? COND[$x['item_cond']] . ': ' . $x['detail'] : '', 160) ?></div>
   <?php endfor; ?>

@@ -9,9 +9,38 @@ Swal.fire({icon: <?= json_encode($f['icon']) ?>, text: <?= json_encode($f['text'
 <script>
 // ถ้าเลือกสภาพเป็น ชำรุด/สูญหาย ให้ช่องรายละเอียดเป็นช่องบังคับ
 document.querySelectorAll('select[data-cond]').forEach(function (sel) {
-  var detail = sel.closest('.row').querySelector('input[name="item_detail[]"]');
-  function sync() { detail.required = sel.value !== '1'; if (sel.value !== '1') detail.classList.add('border-danger'); else detail.classList.remove('border-danger'); }
-  sel.addEventListener('change', sync); sync();
+  var row = sel.closest('.row');
+  var detail = row.querySelector('input[name="item_detail[]"]');
+  var qty = row.querySelector('input[name="item_qty[]"]');
+  function sync() {
+    var required = sel.value !== '1' && parseInt(qty.value, 10) > 0;
+    detail.required = required;
+    if (required) detail.classList.add('border-danger'); else detail.classList.remove('border-danger');
+  }
+  sel.addEventListener('change', sync);
+  qty.addEventListener('input', sync);
+  sync();
+});
+document.querySelectorAll('form[data-swal-confirm]').forEach(function (form) {
+  form.addEventListener('submit', function (event) {
+    if (form.dataset.swalConfirmed === 'true') return;
+    event.preventDefault();
+    Swal.fire({
+      icon: form.dataset.swalIcon || 'warning',
+      title: form.dataset.swalTitle || 'ยืนยันการทำรายการ?',
+      text: form.dataset.swalText || '',
+      showCancelButton: true,
+      confirmButtonText: form.dataset.swalConfirmText || 'ยืนยัน',
+      cancelButtonText: 'ยกเลิก',
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#64748b'
+    }).then(function (result) {
+      if (result.isConfirmed) {
+        form.dataset.swalConfirmed = 'true';
+        form.submit();
+      }
+    });
+  });
 });
 document.querySelectorAll('[data-confirm-logout]').forEach(function (link) {
   link.addEventListener('click', function (event) {

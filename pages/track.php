@@ -28,6 +28,15 @@ if ($ref !== '') {
     $items = $pdo->prepare("SELECT * FROM cpr_loan_items WHERE loan_id = ?"); $items->execute([$loan['id']]); $items = $items->fetchAll();
     $manikins = cpr_loan_manikin_names($pdo, $loan['id']);
     $s = (int)$loan['status'];
+    $cprReturnedQty = (int)$loan['returned_cpr_qty'];
+    $cprOutstandingQty = max(0, (int)$loan['cpr_qty'] - $cprReturnedQty);
+    $remainingItemsSt = $pdo->prepare("SELECT COALESCE(SUM(GREATEST(qty - returned_qty, 0)), 0) FROM cpr_loan_items WHERE loan_id = ?");
+    $remainingItemsSt->execute([$loan['id']]);
+    $remainingItems = (int)$remainingItemsSt->fetchColumn();
+    $returnedItemsSt = $pdo->prepare("SELECT COALESCE(SUM(returned_qty), 0) FROM cpr_loan_items WHERE loan_id = ?");
+    $returnedItemsSt->execute([$loan['id']]);
+    $hasPartialReturn = $cprReturnedQty > 0 || (int)$returnedItemsSt->fetchColumn() > 0;
+    $pendingReturnQty = pending_return_quantities($pdo, $loan['id']);
     $cur = [0 => 0, 1 => 2, 4 => 3, 2 => 4][$s] ?? 0;
     $steps = [['ส่งคำขอ','bi-send'], ['อนุมัติ','bi-patch-check'], ['กำลังยืม','bi-box-arrow-up-right'], ['แจ้งคืน','bi-box-arrow-in-down'], ['คืนแล้ว','bi-check2-all']];
 ?>
@@ -55,17 +64,28 @@ if ($ref !== '') {
       <dt class="col-sm-4 text-muted fw-normal">ภารกิจ/โครงการ</dt><dd class="col-sm-8"><?= h($loan['purpose']) ?></dd>
       <dt class="col-sm-4 text-muted fw-normal">ช่วงเวลาที่ยืม</dt><dd class="col-sm-8"><?= thdate($loan['date_from']) ?> – <?= thdate($loan['date_to']) ?> (<?= (int)$loan['total_days'] ?> วัน)</dd>
       <dt class="col-sm-4 text-muted fw-normal">หุ่น CPR</dt>
-      <dd class="col-sm-8"><?php if ($manikins): ?><?= implode('<br>', array_map('h', $manikins)) ?><?php else: ?><?= (int)$loan['cpr_qty'] ?> ตัว (รายการเดิมไม่ระบุชื่อ)<?php endif; ?></dd>
+      <dd class="col-sm-8"><?php if ($manikins): ?><?= implode('<br>', array_map('h', $manikins)) ?><?php else: ?><?= (int)$loan['cpr_qty'] ?> ตัว (รายการเดิมไม่ระบุชื่อ)<?php endif; ?>
+        <?php if ($hasPartialReturn): ?><div class="text-warning-emphasis mt-1">รับคืนแล้ว <?= $cprReturnedQty ?> ตัว · ยังค้าง <?= $cprOutstandingQty ?> ตัว</div><?php endif; ?>
+      </dd>
       <?php if ($items): ?><dt class="col-sm-4 text-muted fw-normal">อุปกรณ์เพิ่มเติม</dt>
-      <dd class="col-sm-8"><?php foreach ($items as $x) echo h($x['item_name']) . ' × ' . (int)$x['qty'] . '<br>'; ?></dd><?php endif; ?>
+      <dd class="col-sm-8"><?php foreach ($items as $x): ?>
+        <?= h($x['item_name']) ?> × <?= (int)$x['qty'] ?>
+        <?php if ((int)$x['returned_qty'] > 0): ?><span class="text-muted">(คืนแล้ว <?= (int)$x['returned_qty'] ?>)</span><?php endif; ?><br>
+      <?php endforeach; ?></dd><?php endif; ?>
       <dt class="col-sm-4 text-muted fw-normal">กำหนดส่งคืน</dt><dd class="col-sm-8"><?= thdate($loan['due_date']) ?></dd>
     </dl>
   </div></div>
 
   <?php if ($s === 1): ?>
+    <?php if ($hasPartialReturn): ?>
+    <div class="alert alert-warning"><i class="bi bi-exclamation-circle"></i> คืนบางส่วนแล้ว — ยังคืนไม่ครบ<?php if ($cprOutstandingQty > 0): ?> เหลือหุ่น CPR <?= $cprOutstandingQty ?> ตัว<?php endif; ?><?php if ($remainingItems > 0): ?><?php if ($cprOutstandingQty > 0): ?> และ<?php endif; ?> อุปกรณ์เพิ่มเติม <?= $remainingItems ?> ชิ้น<?php endif; ?></div>
+    <?php endif; ?>
     <a class="btn btn-brand btn-lg w-100" href="index.php?page=return_form&ref=<?= h($loan['ref_code']) ?>"><i class="bi bi-box-arrow-in-down"></i> แจ้งส่งคืนอุปกรณ์</a>
   <?php elseif ($s === 4): ?>
-    <div class="alert alert-info"><i class="bi bi-info-circle"></i> แจ้งคืนแล้วเมื่อ <?= thdate($loan['return_date']) ?> — กรุณานำอุปกรณ์มาส่งเจ้าหน้าที่เพื่อตรวจสอบและยืนยันการรับคืน</div>
+    <div class="alert alert-info"><i class="bi bi-info-circle"></i> แจ้งคืนแล้วเมื่อ <?= thdate($loan['return_date']) ?> — กรุณานำอุปกรณ์ตามจำนวนที่แจ้งมาส่งเจ้าหน้าที่เพื่อตรวจสอบ หากยังคืนไม่ครบ ใบยืมจะยังเปิดอยู่</div>
+    <?php if ($pendingReturnQty['cpr'] < $cprOutstandingQty || $pendingReturnQty['items'] < $remainingItems): ?>
+    <div class="alert alert-warning">แจ้งคืนบางส่วน — หลังเจ้าหน้าที่ยืนยัน ยังเหลือหุ่น CPR <?= max(0, $cprOutstandingQty - $pendingReturnQty['cpr']) ?> ตัว และอุปกรณ์เพิ่มเติม <?= max(0, $remainingItems - $pendingReturnQty['items']) ?> ชิ้น</div>
+    <?php endif; ?>
   <?php elseif ($s === 0): ?>
     <div class="alert alert-warning"><i class="bi bi-hourglass-split"></i> คำขออยู่ระหว่างรอเจ้าหน้าที่ตรวจสอบ</div>
   <?php elseif ($s === 2): ?>

@@ -8,13 +8,31 @@ if (!$l || !in_array((int)$l['status'], [1, 4], true)) {
 }
 $rows = [];
 if ((int)$l['status'] === 4) {
-    $r = $pdo->prepare("SELECT * FROM cpr_return_items WHERE loan_id = ?"); $r->execute([$id]);
-    $rows = array_map(fn($x) => ['name' => $x['item_name'], 'qty' => $x['qty'], 'cond' => (int)$x['item_cond'], 'detail' => $x['detail']], $r->fetchAll());
+    $r = $pdo->prepare("SELECT * FROM cpr_return_items WHERE loan_id = ? AND is_confirmed = 0"); $r->execute([$id]);
+    $rows = array_map(static function ($x) {
+        return [
+            'name' => $x['item_name'],
+            'qty' => $x['qty'],
+            'max' => $x['qty'],
+            'cond' => (int)$x['item_cond'],
+            'detail' => $x['detail'],
+            'readonly' => true,
+        ];
+    }, $r->fetchAll());
+}
+if (!$rows && (int)$l['status'] === 4) {
+    echo '<div class="alert alert-warning">ไม่พบรายการแจ้งคืนที่รอยืนยัน <a href="index.php?page=loan_view&id=' . $id . '">กลับไปดูใบยืม</a></div>';
+    return;
 }
 if (!$rows) {
     $items = $pdo->prepare("SELECT * FROM cpr_loan_items WHERE loan_id = ?"); $items->execute([$id]);
-    $rows = default_return_rows($l, $items->fetchAll(), cpr_loan_manikin_names($pdo, $id));
+    $rows = default_return_rows($l, $items->fetchAll(), cpr_loan_manikin_names($pdo, $id, true));
 }
+$remainingCpr = max(0, (int)$l['cpr_qty'] - (int)$l['returned_cpr_qty']);
+$remainingItemsSt = $pdo->prepare("SELECT COALESCE(SUM(GREATEST(qty - returned_qty, 0)), 0) FROM cpr_loan_items WHERE loan_id = ?");
+$remainingItemsSt->execute([$id]);
+$remainingItems = (int)$remainingItemsSt->fetchColumn();
+$pendingReturnQty = pending_return_quantities($pdo, $id);
 ?>
 <a href="index.php?page=loan_view&id=<?= $id ?>" class="small text-muted"><i class="bi bi-arrow-left"></i> กลับ</a>
 <h3 class="mb-1 mt-3">รับคืนอุปกรณ์</h3>
@@ -27,6 +45,12 @@ if (!$rows) {
 <p class="small text-muted">ผู้ยืมแจ้งคืนแล้ว ตรวจสภาพอุปกรณ์ก่อนยืนยันรับคืน</p>
 <?php else: ?>
 <p class="small text-muted">บันทึกการรับคืนโดยเจ้าหน้าที่ ตรวจสภาพอุปกรณ์ก่อนยืนยัน</p>
+<?php endif; ?>
+<?php if ($remainingCpr > 0 || $remainingItems > 0): ?>
+<div class="alert alert-warning small">บันทึกเฉพาะจำนวนที่รับคืนจริง และใส่ 0 ในรายการที่ยังไม่คืน หากคืนไม่ครบ ใบยืมจะยังเปิดอยู่และแจ้งจำนวนที่ค้างไว้</div>
+<?php endif; ?>
+<?php if ((int)$l['status'] === 4 && ($pendingReturnQty['cpr'] < $remainingCpr || $pendingReturnQty['items'] < $remainingItems)): ?>
+<div class="alert alert-info small">ผู้ยืมแจ้งคืนมาไม่ครบ หลังยืนยันจะยังค้างหุ่น CPR <?= max(0, $remainingCpr - $pendingReturnQty['cpr']) ?> ตัว และอุปกรณ์เพิ่มเติม <?= max(0, $remainingItems - $pendingReturnQty['items']) ?> ชิ้น</div>
 <?php endif; ?>
 <form method="post" action="index.php?page=return_save" class="card card-body p-4" style="max-width:900px">
   <?= csrf_field() ?><input type="hidden" name="id" value="<?= $id ?>">
