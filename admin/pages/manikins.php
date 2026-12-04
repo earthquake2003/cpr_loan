@@ -139,7 +139,7 @@ $categoryLabels = ['standard' => 'หุ่นทั่วไป', 'special' => 
     <th scope="col"><button type="button" class="btn btn-link p-0 text-reset text-decoration-none" data-sort="category">หมวดหมู่ <i class="bi bi-arrow-down-up small"></i></button></th>
     <th scope="col"><button type="button" class="btn btn-link p-0 text-reset text-decoration-none" data-sort="color">สี <i class="bi bi-arrow-down-up small"></i></button></th>
     <th scope="col"><button type="button" class="btn btn-link p-0 text-reset text-decoration-none" data-sort="availability">สถานะการยืม <i class="bi bi-arrow-down-up small"></i></button></th>
-    <th scope="col"><button type="button" class="btn btn-link p-0 text-reset text-decoration-none" data-sort="status">สถานะทะเบียน <i class="bi bi-arrow-down-up small"></i></button></th>
+    <th scope="col"><button type="button" class="btn btn-link p-0 text-reset text-decoration-none" data-sort="status">สถานะหุ่น <i class="bi bi-arrow-down-up small"></i></button></th>
     <th class="text-end" scope="col">จัดการ</th>
   </tr></thead>
   <tbody>

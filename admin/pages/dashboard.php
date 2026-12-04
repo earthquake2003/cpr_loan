@@ -4,8 +4,8 @@ $todayDate = new DateTimeImmutable($today);
 $monthStart = $todayDate->modify('first day of this month');
 $loanStatusSt = $pdo->prepare("SELECT
     COALESCE(SUM(CASE WHEN status = 0 THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS pending_qty,
-    COALESCE(SUM(CASE WHEN status = 1 AND (due_date >= ? OR due_date IS NULL) THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS borrowed_qty,
-    COALESCE(SUM(CASE WHEN status = 1 AND due_date < ? THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS overdue_qty,
+    COALESCE(SUM(CASE WHEN status = 1 AND COALESCE(due_date, date_to) >= ? THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS borrowed_qty,
+    COALESCE(SUM(CASE WHEN status = 1 AND COALESCE(due_date, date_to) < ? THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS overdue_qty,
     COALESCE(SUM(CASE WHEN status = 4 THEN GREATEST(cpr_qty - returned_cpr_qty, 0) ELSE 0 END), 0) AS returning_qty
     FROM cpr_loans WHERE status IN (0, 1, 4)");
 $loanStatusSt->execute([$today, $today]);
@@ -55,8 +55,18 @@ $manikinLoanMax = 1;
 foreach ($manikinLoanStats as $manikinLoanStat) {
     $manikinLoanMax = max($manikinLoanMax, (int)$manikinLoanStat['loan_count']);
 }
-$dueSt = $pdo->prepare("SELECT * FROM cpr_loans WHERE status IN (1,4) AND due_date <= ? ORDER BY due_date LIMIT 8");
-$dueSt->execute([date('Y-m-d', strtotime('+3 days'))]);
+$dueSt = $pdo->prepare("SELECT l.*,
+        COALESCE(l.due_date, l.date_to) AS effective_due_date,
+        (l.status IN (1,4) AND COALESCE(l.due_date, l.date_to) < ?) AS is_overdue
+    FROM cpr_loans l
+    LEFT JOIN (
+        SELECT id FROM cpr_loans ORDER BY created_at DESC, id DESC LIMIT 5
+    ) latest_loans ON latest_loans.id = l.id
+    WHERE latest_loans.id IS NOT NULL
+        OR (l.status IN (1,4) AND COALESCE(l.due_date, l.date_to) < ?)
+    ORDER BY is_overdue DESC, l.created_at DESC, l.id DESC
+    LIMIT 10");
+$dueSt->execute([$today, $today]);
 $due = $dueSt->fetchAll();
 
 $monthCounts = [];
@@ -126,7 +136,11 @@ $cards = [
   <div class="col-6 col-md-3">
     <a href="index.php?page=<?= $link ?>" class="text-decoration-none text-reset">
       <div class="card stat-card h-100"><div class="card-body d-flex justify-content-between align-items-center">
-        <div><div class="text-muted small mb-1"><?= $t ?></div><div class="stat-num" style="color:<?= $fg ?>"><?= $n ?><small class="fs-6 ms-1 fw-normal">ตัว</small></div></div>
+        <div>
+          <div class="text-muted small mb-1"><?= $t ?></div>
+          <div class="stat-num" style="color:<?= $fg ?>"><?= $n ?><small class="fs-6 ms-1 fw-normal">ตัว</small></div>
+          <?php if ($t === 'กำลังถูกยืม'): ?><div class="small text-danger mt-1">เกินกำหนดคืน <?= $overdueQty ?> ตัว</div><?php endif; ?>
+        </div>
         <div class="stat-icon" style="background:<?= $bg ?>;color:<?= $fg ?>"><i class="bi <?= $ic ?>"></i></div>
       </div></div>
     </a>
@@ -157,15 +171,13 @@ $cards = [
   </div>
   <div class="col-lg-6">
     <div class="card"><div class="card-body">
-      <h6><i class="bi bi-calendar-event text-primary"></i> ใกล้ถึง/เลยกำหนดคืน (3 วัน)</h6>
-      <?php if (!$due): ?><div class="text-muted small py-3">ไม่มีรายการ</div><?php else: ?>
+      <h6><i class="bi bi-calendar-event text-primary"></i> รายการยืมล่าสุดและเกินกำหนดคืน</h6>
+      <?php if (!$due): ?><div class="text-muted small py-3">ยังไม่มีรายการยืม</div><?php else: ?>
       <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-        <tbody><?php foreach ($due as $r): $lateDays = $r['due_date'] < $today ? (int)$todayDate->diff(new DateTimeImmutable($r['due_date']))->days : 0; ?>
+        <tbody><?php foreach ($due as $r): $lateDays = $r['is_overdue'] ? (int)$todayDate->diff(new DateTimeImmutable($r['effective_due_date']))->days : 0; ?>
           <tr><td><div class="fw-bold text-brand"><?= h($r['department']) ?></div><div><?= h($r['borrower_name']) ?></div></td>
-              <td class="small">กำหนดคืน <?= thdate($r['due_date']) ?></td>
-              <td><?php if ($lateDays && (int)$r['status'] === 1): ?>
-                <span class="badge rounded-pill bg-danger">เกินมา <?= $lateDays ?> วัน</span>
-                <?php else: ?><?= status_badge($r) ?><?php if ($lateDays): ?><div class="small text-danger mt-1">เกินมา <?= $lateDays ?> วัน</div><?php endif; ?><?php endif; ?>
+              <td class="small">กำหนดคืน <?= thdate($r['effective_due_date']) ?></td>
+              <td><?= status_badge($r) ?><?php if ($lateDays): ?><div class="small text-danger mt-1">เกินมา <?= $lateDays ?> วัน</div><?php endif; ?>
               </td>
               <td class="text-end text-nowrap">
                 <button type="button" class="btn btn-sm btn-outline-success" data-phone-popup
