@@ -28,7 +28,7 @@ $avail = cpr_available($pdo, $l['date_from'], $l['date_to'], $id);
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <div>
     <a href="index.php?page=loans" class="small text-muted"><i class="bi bi-arrow-left"></i> กลับรายการ</a>
-    <h3 class="mb-0 mt-2">ใบยืม #<?= $l['id'] ?> <code class="fs-6 text-brand"><?= h($l['ref_code']) ?></code></h3>
+    <h3 class="mb-0 mt-2">ใบยืม #<?= $l['id'] ?></h3>
   </div>
   <div class="d-flex gap-2 align-items-center loan-view-actions">
     <?= status_badge($l) ?>

@@ -7,7 +7,7 @@
 
 CREATE TABLE IF NOT EXISTS cpr_loans (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  ref_code VARCHAR(8) NOT NULL UNIQUE,            -- รหัสติดตามสถานะ (ผู้ยืมใช้ตรวจสอบ/แจ้งคืน)
+  ref_code VARCHAR(8) NOT NULL UNIQUE,            -- คงไว้เพื่อรองรับฐานข้อมูลเดิม ไม่ใช้แสดงหรือติดตามสถานะ
   -- ส่วนที่ 1: ขอยืม
   loan_date DATE NOT NULL,
   borrower_name VARCHAR(150) NOT NULL,

@@ -11,8 +11,8 @@ elseif ($s === '1') { $where[] = "status=1"; }
 elseif (in_array($s, ['0','1','2','3','4'], true)) { $where[] = "status = ?"; $params[] = (int)$s; }
 else $s = 'all';
 if ($q !== '') {
-    $where[] = "(borrower_name LIKE ? OR department LIKE ? OR ref_code LIKE ? OR borrower_phone LIKE ?)";
-    array_push($params, "%$q%", "%$q%", "%$q%", "%$q%");
+    $where[] = "(borrower_name LIKE ? OR department LIKE ? OR borrower_phone LIKE ?)";
+    array_push($params, "%$q%", "%$q%", "%$q%");
 }
 $w = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 $cs = $pdo->prepare("SELECT COUNT(*) FROM cpr_loans $w"); $cs->execute($params);
@@ -35,11 +35,16 @@ function lurl($s, $q, $p = 1) { return 'index.php?page=loans&s=' . urlencode($s)
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <h3 class="mb-0">รายการยืม-คืน</h3>
-  <form method="get" class="d-flex gap-2 loan-search">
-    <input type="hidden" name="page" value="loans"><input type="hidden" name="s" value="<?= h($s) ?>">
-    <input class="form-control" name="q" placeholder="ค้นหาชื่อ / หน่วยงาน / รหัส / เบอร์" value="<?= h($q) ?>">
-    <button class="btn btn-outline-secondary"><i class="bi bi-search"></i></button>
-  </form>
+  <div class="loan-list-actions d-flex gap-2 flex-nowrap">
+    <form method="get" class="d-flex gap-2 loan-search">
+      <input type="hidden" name="page" value="loans"><input type="hidden" name="s" value="<?= h($s) ?>">
+      <input class="form-control form-control-sm" name="q" placeholder="ค้นหาชื่อ / หน่วยงาน / เบอร์" value="<?= h($q) ?>">
+      <button class="btn btn-sm btn-outline-secondary"><i class="bi bi-search"></i></button>
+    </form>
+    <a class="btn btn-sm btn-outline-success text-nowrap" href="index.php?page=loans_export&amp;s=<?= urlencode($s) ?>&amp;q=<?= urlencode($q) ?>">
+      <i class="bi bi-file-earmark-excel"></i> ส่งออก Excel
+    </a>
+  </div>
 </div>
 <ul class="nav nav-pills mb-3 gap-1 flex-wrap">
   <?php foreach ($tabs as $k => [$t, $n]): ?>
@@ -49,11 +54,11 @@ function lurl($s, $q, $p = 1) { return 'index.php?page=loans&s=' . urlencode($s)
 
 <div class="card"><div class="table-responsive">
 <table class="table table-hover align-middle mb-0">
-  <thead><tr><th>รหัส</th><th>ผู้ยืม</th><th>ช่วงเวลา</th><th>จำนวน</th><th>สถานะ</th><th></th></tr></thead>
+  <thead><tr><th>เลขที่</th><th>ผู้ยืม</th><th>ช่วงเวลา</th><th>จำนวน</th><th>สถานะ</th><th></th></tr></thead>
   <tbody>
   <?php foreach ($rows as $r): ?>
     <tr>
-      <td><code class="text-brand"><?= h($r['ref_code']) ?></code><div class="small text-muted">#<?= $r['id'] ?></div></td>
+      <td><div class="small text-muted">#<?= $r['id'] ?></div></td>
       <td><div class="fw-bold"><?= h($r['department']) ?></div><div><?= h($r['borrower_name']) ?></div><div class="small text-muted"><?= h($r['borrower_phone']) ?></div></td>
       <td class="small"><?= thdate($r['date_from']) ?> – <?= thdate($r['date_to']) ?><div class="text-muted"><?= (int)$r['total_days'] ?> วัน</div></td>
       <td><?= (int)$r['cpr_qty'] ?> ตัว

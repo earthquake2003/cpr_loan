@@ -35,8 +35,6 @@ function f($v, $min = 120) { return '<span class="fill" style="min-width:' . $mi
 <div class="bar"><button onclick="window.print()">🖨 พิมพ์</button></div>
 <div class="page">
   <h2>ใบยืม-คืน อุปกรณ์หุ่น CPR รพ.อ.ป.ร.</h2>
-  <div style="text-align:right;font-size:13px;color:#666">รหัสอ้างอิง <?= h($l['ref_code']) ?></div>
-
   <h4>ส่วนที่ 1: รายการขอยืมอุปกรณ์</h4>
   <div><b>ข้อมูลผู้ขอยืมและหน่วยงาน</b></div>
   <div>วันที่มายืม: <?= f(thdate($l['loan_date']), 200) ?></div>

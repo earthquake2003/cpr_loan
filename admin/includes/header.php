@@ -23,6 +23,7 @@ function nav_cls($page, $names) { return in_array($page, (array)$names, true) ? 
     <div class="collapse navbar-collapse" id="nav">
       <ul class="navbar-nav gap-lg-1 mt-2 mt-lg-0">
         <li class="nav-item"><a class="nav-link <?= nav_cls($page, 'dashboard') ?>" href="index.php"><i class="bi bi-speedometer2"></i> แดชบอร์ด</a></li>
+        <li class="nav-item"><a class="nav-link <?= nav_cls($page, ['reports','reports_export']) ?>" href="index.php?page=reports"><i class="bi bi-file-earmark-bar-graph"></i> รายงาน</a></li>
         <li class="nav-item"><a class="nav-link <?= nav_cls($page, ['loans','loan_view','return_form']) ?>" href="index.php?page=loans">
           <i class="bi bi-card-checklist"></i> รายการยืม-คืน
           <?php if ($nPending): ?><span class="badge bg-warning text-dark"><?= $nPending ?></span><?php endif; ?>

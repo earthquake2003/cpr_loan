@@ -6,7 +6,7 @@ $oldManikinIds = array_map('intval', (array)($old['manikin_ids'] ?? []));
 $today = date('Y-m-d');
 $oldItems = array_map('strval', (array)($old['item_name'] ?? []));
 $oldItemQty = (array)($old['item_qty'] ?? []);
-$additionalItems = ['AED', 'Choking'];
+$additionalItems = ['AED', 'Choking', 'กระเป๋า'];
 ?>
 <div class="container page-narrow py-4">
   <h3 class="mb-1">ขอยืมอุปกรณ์หุ่น CPR</h3>

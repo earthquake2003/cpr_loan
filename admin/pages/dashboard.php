@@ -98,7 +98,7 @@ $timelineDays = (int)$monthStart->diff($timelineEnd)->days + 1;
 $timelineMonths = [];
 for ($i = 0; $i < 6; $i++) $timelineMonths[] = $monthStart->modify("+$i months");
 $manikins = $pdo->query("SELECT id, name FROM cpr_manikins WHERE is_active = 1 ORDER BY name, id")->fetchAll();
-$timelineSt = $pdo->prepare("SELECT m.id, l.id AS loan_id, l.ref_code, l.borrower_name, l.status, l.date_from,
+$timelineSt = $pdo->prepare("SELECT m.id, l.id AS loan_id, l.borrower_name, l.status, l.date_from,
         GREATEST(COALESCE(l.due_date, l.date_to), ?) AS display_end
     FROM cpr_manikins m
     LEFT JOIN cpr_loan_manikins lm ON lm.manikin_id = m.id AND lm.is_returned = 0
@@ -120,10 +120,10 @@ $legacySt = $pdo->prepare("SELECT COALESCE(SUM(legacy_qty), 0) FROM (
 $legacySt->execute([$timelineEnd->format('Y-m-d'), $today, $monthStart->format('Y-m-d')]);
 $legacyQty = (int)$legacySt->fetchColumn();
 $cards = [
-  ['คงเหลือวันนี้',      $avail,       'bi-check-circle',       '#d3f0da', '#15803d', 'manikins'],
+  ['หุ่นที่ยืมได้วันนี้',      $avail,       'bi-check-circle',       '#d3f0da', '#15803d', 'manikins'],
   ['กำลังถูกยืม',       $borrowedTotalQty, 'bi-box-arrow-up-right','#dbeafe', '#1d4ed8', 'loans&s=1'],
   ['เกินกำหนดคืน',      $overdueQty,  'bi-exclamation-triangle','#fee2e2','#ff0a0a', 'loans&s=overdue'],
-  ['คงคลังทั้งหมด',     $registered, 'bi-box-seam',           '#d4d6d5', '#000000', 'manikins'],
+  ['จำนวนหุ่นทั้งหมด',     $registered, 'bi-box-seam',           '#d4d6d5', '#000000', 'manikins'],
 ];
 ?>
 <!-- <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -309,7 +309,7 @@ $cards = [
             ?>
             <span class="timeline-bar <?= $barClass ?>" style="left:<?= number_format($left, 3, '.', '') ?>%;width:<?= number_format($width, 3, '.', '') ?>%"
                   title="<?= h($loan['borrower_name'] . ' · ' . $barStatus . ' · ' . thdate($loan['date_from']) . ' – ' . thdate($loan['display_end'])) ?>">
-              <?php if ($width > 12): ?><?= h($loan['ref_code']) ?><?php endif; ?>
+              <?php if ($width > 12): ?>#<?= (int)$loan['loan_id'] ?><?php endif; ?>
             </span>
             <?php endforeach; ?>
           </div>

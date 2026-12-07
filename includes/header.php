@@ -19,7 +19,6 @@
       <ul class="navbar-nav ms-auto align-items-md-center gap-md-1">
         <li class="nav-item"><a class="nav-link" href="index.php">หน้าแรก</a></li>
         <li class="nav-item"><a class="nav-link" href="index.php?page=loan_form">ขอยืมอุปกรณ์</a></li>
-        <li class="nav-item"><a class="nav-link" href="index.php?page=track">ตรวจสอบสถานะ / แจ้งคืน</a></li>
         <li class="nav-item"><a class="btn btn-sm btn-light ms-md-2" href="admin/"><i class="bi bi-person-lock"></i> เจ้าหน้าที่</a></li>
       </ul>
     </div>
